@@ -180,7 +180,8 @@ _TAILOR_RULES = """STRICT RULES (never break these):
 4. headline: the closest truthful title to the target role (based on the candidate's real roles).
 5. Summary 3-4 lines, starts with the headline-type role and years of experience, includes the top JD keywords the candidate truly has.
 6. Bullets: strong action verb first, one line or two, keep existing numbers exactly as written.
-7. Resume must fit about 1-2 pages: max 4 bullets per job, max 3 projects, max 6 skill groups."""
+7. Resume must fit ONE page: summary max 3 lines, max 4 bullets for the current job and 2-3 for older jobs,
+   max 2 projects with 2 bullets each, max 6 skill groups, keep bullets to ~1-2 lines."""
 
 
 def tailor(master: dict, jd: str, keywords: dict, feedback: str = "") -> dict:
@@ -271,68 +272,135 @@ def _esc(s: str) -> str:
     return (s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def render_pdf(r: dict, path: str) -> str:
+_LINK_LABELS = {"linkedin": "LinkedIn", "github": "GitHub", "stackoverflow": "StackOverflow", "website": "Portfolio", "other": None}
+
+
+def _contact_line(c: dict, link_color: str) -> str:
+    """Email / LinkedIn / GitHub / StackOverflow as clickable links (ATS also reads the visible text)."""
+    parts = []
+    for key in ("email", "phone", "location", "linkedin", "github", "stackoverflow", "website", "other"):
+        v = (c or {}).get(key)
+        if not v:
+            continue
+        if key == "email":
+            parts.append(f'<a href="mailto:{_esc(v)}" color="{link_color}">{_esc(v)}</a>')
+        elif key in ("phone", "location"):
+            parts.append(_esc(v))
+        else:
+            url = v if v.startswith("http") else "https://" + v
+            shown = v.replace("https://", "").replace("http://", "").replace("www.", "").rstrip("/")
+            parts.append(f'<a href="{_esc(url)}" color="{link_color}">{_esc(shown)}</a>')
+    return "  |  ".join(parts)
+
+
+def _build_pdf(r: dict, path: str, font: float = 9.5, gap: float = 1.0) -> int:
+    """Render once; returns the number of pages."""
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.lib.units import mm
     from reportlab.lib.colors import HexColor
-    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, HRFlowable
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, HRFlowable, Table, TableStyle
 
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    doc = SimpleDocTemplate(path, pagesize=A4, leftMargin=16 * mm, rightMargin=16 * mm, topMargin=13 * mm, bottomMargin=13 * mm,
+    margin = 12 * mm if gap >= 1 else 10 * mm
+    doc = SimpleDocTemplate(path, pagesize=A4, leftMargin=margin, rightMargin=margin, topMargin=10 * mm, bottomMargin=9 * mm,
                             title=f"{r.get('name', '')} - Resume", author=r.get("name", ""))
-    dark = HexColor("#1a1a1a")
-    name = ParagraphStyle("name", fontName="Helvetica-Bold", fontSize=18, leading=22, textColor=dark)
-    head = ParagraphStyle("head", fontName="Helvetica", fontSize=11, leading=14, textColor=HexColor("#333333"))
-    contact = ParagraphStyle("contact", fontName="Helvetica", fontSize=9, leading=12, textColor=HexColor("#333333"))
-    h2 = ParagraphStyle("h2", fontName="Helvetica-Bold", fontSize=11, leading=14, spaceBefore=8, textColor=dark)
-    body = ParagraphStyle("body", fontName="Helvetica", fontSize=9.5, leading=12.5, textColor=dark)
-    role = ParagraphStyle("role", parent=body, fontName="Helvetica-Bold", spaceBefore=5)
-    bullet = ParagraphStyle("bullet", parent=body, leftIndent=10, bulletIndent=2)
+    dark, grey, link = HexColor("#111111"), HexColor("#444444"), "#0a58ca"
+    lead = font * 1.28
+    name = ParagraphStyle("name", fontName="Helvetica-Bold", fontSize=font + 8.5, leading=font + 11, textColor=dark)
+    head = ParagraphStyle("head", fontName="Helvetica", fontSize=font + 1.5, leading=lead + 2, textColor=grey)
+    contact = ParagraphStyle("contact", fontName="Helvetica", fontSize=font - 0.5, leading=lead, textColor=grey, spaceBefore=1)
+    h2 = ParagraphStyle("h2", fontName="Helvetica-Bold", fontSize=font + 1, leading=lead + 1, spaceBefore=5 * gap, textColor=dark)
+    body = ParagraphStyle("body", fontName="Helvetica", fontSize=font, leading=lead, textColor=dark)
+    role = ParagraphStyle("role", parent=body, fontName="Helvetica-Bold", spaceBefore=3 * gap)
+    right = ParagraphStyle("right", parent=body, alignment=2, textColor=grey, spaceBefore=3 * gap)
+    bullet = ParagraphStyle("bullet", parent=body, leftIndent=9, bulletIndent=1)
+    width = A4[0] - 2 * margin - 12          # frame has 6pt inner padding on each side
 
+    story = []
     def section(title):
         story.append(Paragraph(title.upper(), h2))
-        story.append(HRFlowable(width="100%", thickness=0.6, color=HexColor("#888888"), spaceBefore=1, spaceAfter=3))
+        story.append(HRFlowable(width="100%", thickness=0.5, color=HexColor("#999999"), spaceBefore=1, spaceAfter=2 * gap))
 
-    c = r.get("contact", {})
-    story = [Paragraph(_esc(r.get("name", "")), name), Paragraph(_esc(r.get("headline", "")), head),
-             Paragraph(" | ".join(_esc(v) for v in [c.get("email"), c.get("phone"), c.get("location"), c.get("linkedin"), c.get("other")] if v), contact)]
+    def heading_row(left_html, right_text):
+        t = Table([[Paragraph(left_html, role), Paragraph(_esc(right_text), right)]], colWidths=[width * 0.78, width * 0.22])
+        t.setStyle(TableStyle([("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                               ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+                               ("VALIGN", (0, 0), (-1, -1), "BOTTOM")]))
+        story.append(t)
 
-    section("Professional Summary")
+    story += [Paragraph(_esc(r.get("name", "")), name), Paragraph(_esc(r.get("headline", "")), head),
+              Paragraph(_contact_line(r.get("contact", {}), link), contact)]
+
+    section("Summary")
     story.append(Paragraph(_esc(r.get("summary", "")), body))
 
     section("Skills")
     for group, items in (r.get("skills") or {}).items():
         story.append(Paragraph(f"<b>{_esc(group)}:</b> {_esc(', '.join(items))}", body))
 
-    section("Professional Experience")
+    section("Experience")
     for e in r.get("experience", []):
-        story.append(Paragraph(f"{_esc(e['title'])} - {_esc(e['company'])} | {_esc(e.get('dates', ''))}", role))
+        heading_row(f"{_esc(e['title'])} <font color='#444444'>| {_esc(e['company'])}</font>", e.get("dates", ""))
         for b in e.get("bullets", []):
             story.append(Paragraph(_esc(b), bullet, bulletText="•"))
 
     if r.get("projects"):
         section("Projects")
         for p in r["projects"]:
-            story.append(Paragraph(f"{_esc(p['name'])} | {_esc(p.get('dates', ''))}", role))
+            heading_row(_esc(p["name"]), p.get("dates", ""))
             for b in p.get("bullets", []):
                 story.append(Paragraph(_esc(b), bullet, bulletText="•"))
 
     section("Education")
     for e in r.get("education", []):
-        story.append(Paragraph(f"<b>{_esc(e['degree'])}</b> - {_esc(e['school'])} | {_esc(e.get('dates', ''))}"
-                               + (f" | {_esc(e['details'])}" if e.get("details") else ""), body))
+        heading_row(f"{_esc(e['degree'])} <font color='#444444'>| {_esc(e['school'])}</font>", e.get("dates", ""))
+        if e.get("details"):
+            story.append(Paragraph(_esc(e["details"]), body))
 
     if r.get("certifications"):
         section("Certifications")
-        for x in r["certifications"]:
-            story.append(Paragraph(_esc(x), bullet, bulletText="•"))
+        story.append(Paragraph(_esc("  •  ".join(r["certifications"])), body))
     if r.get("achievements"):
         section("Achievements")
-        for x in r["achievements"]:
-            story.append(Paragraph(_esc(x), bullet, bulletText="•"))
+        story.append(Paragraph(_esc("  •  ".join(r["achievements"])), body))
 
     doc.build(story)
+    return doc.page
+
+
+def _shrink_steps(r: dict):
+    """Yield (resume, font, gap) variants, each a bit more compact, most relevant content kept longest
+    (tailoring already orders skills/bullets/projects by relevance)."""
+    import copy
+    r = copy.deepcopy(r)
+    yield r, 9.5, 1.0
+    yield r, 9.0, 0.8
+    r.pop("achievements", None);                                   yield r, 9.0, 0.8
+    if len(r.get("projects", [])) > 2: r["projects"] = r["projects"][:2]; yield r, 9.0, 0.8
+    for p in r.get("projects", []): p["bullets"] = p["bullets"][:2]
+    yield r, 9.0, 0.7
+    exp = r.get("experience", [])
+    for i, e in enumerate(exp):                                    # current role keeps 4, older roles 2
+        e["bullets"] = e["bullets"][:4 if i == 0 else 2]
+    yield r, 8.8, 0.7
+    if len(r.get("projects", [])) > 1: r["projects"] = r["projects"][:1]; yield r, 8.8, 0.7
+    for i, e in enumerate(exp):
+        e["bullets"] = e["bullets"][:3 if i == 0 else 2]
+    yield r, 8.5, 0.6
+    for i, e in enumerate(exp):
+        e["bullets"] = e["bullets"][:3 if i == 0 else 1]
+    yield r, 8.5, 0.5
+
+
+def render_pdf(r: dict, path: str, max_pages: int = 1) -> str:
+    """Render the resume, shrinking it step by step until it fits on `max_pages` page(s)."""
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    pages = None
+    for variant, font, gap in _shrink_steps(r):
+        pages = _build_pdf(variant, path, font, gap)
+        if pages <= max_pages:
+            return path
+    print(f"[ATS] Warning: resume still {pages} pages after all compaction steps: {path}")
     return path
 
 
@@ -352,9 +420,12 @@ def generate_for_job(jd: str, title: str = "", company: str = "", job_id: str = 
     stem = f"{_slug(company)}_{_slug(title)}_{job_id or datetime.now().strftime('%Y%m%d%H%M%S')}"
     pdf_path = os.path.join(OUTPUT_DIR, stem + ".pdf")
     json_path = os.path.join(OUTPUT_DIR, stem + ".json")
-    if job_id and os.path.exists(pdf_path) and os.path.exists(json_path):
+    if job_id and os.path.exists(json_path):
         with open(json_path, encoding="utf-8") as f:
-            return pdf_path, json.load(f)["report"]
+            saved = json.load(f)
+        saved["resume"]["contact"] = load_master().get("contact", saved["resume"].get("contact"))
+        render_pdf(saved["resume"], pdf_path)           # re-render with the current format
+        return pdf_path, saved["report"]
 
     master = load_master()
     keywords = extract_keywords(jd, title)
