@@ -23,6 +23,8 @@ import csv
 import re
 import time
 import pyautogui
+from modules.dialogs import install as _install_native_dialogs
+_install_native_dialogs()   # Tk dialogs crash on macOS system Python
 
 # Set CSV field size limit to prevent field size errors
 csv.field_size_limit(1000000)  # Set to 1MB instead of default 131KB
@@ -35,6 +37,8 @@ from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support.select import Select
 from selenium.webdriver.remote.webelement import WebElement
+from urllib.parse import quote_plus
+from selenium.common.exceptions import TimeoutException, StaleElementReferenceException
 from selenium.common.exceptions import NoSuchElementException, ElementClickInterceptedException, NoSuchWindowException, ElementNotInteractableException, WebDriverException
 
 from config.personals import *
@@ -47,6 +51,9 @@ from modules.open_chrome import *
 from modules.helpers import *
 from modules.clickers_and_finders import *
 from modules.validator import validate_config
+if tailor_resume_per_job:
+    from modules.resume_tailor import generate_for_job
+from modules import easy_apply_sdui as sdui
 
 if use_AI:
     from modules.ai.openaiConnections import ai_create_openai_client, ai_extract_skills, ai_answer_question, ai_close_openai_client
@@ -73,6 +80,7 @@ last_name = last_name.strip()
 full_name = first_name + " " + middle_name + " " + last_name if middle_name else first_name + " " + last_name
 
 useNewResume = True
+last_card_text = ""
 randomly_answered_questions = set()
 
 tabs_count = 1
@@ -205,11 +213,137 @@ def set_search_location() -> None:
             print_lg("Failed to update search location, continuing with default location!", e)
 
 
+_DATE_MAP = {"Past 24 hours": "r86400", "Past week": "r604800", "Past month": "r2592000"}
+_SORT_MAP = {"Most recent": "DD", "Most relevant": "R"}
+_EXP_MAP = {"Internship": "1", "Entry level": "2", "Associate": "3", "Mid-Senior level": "4", "Director": "5", "Executive": "6"}
+_JT_MAP = {"Full-time": "F", "Part-time": "P", "Contract": "C", "Temporary": "T", "Volunteer": "V", "Internship": "I", "Other": "O"}
+_WT_MAP = {"On-site": "1", "Remote": "2", "Hybrid": "3"}
+
+def build_search_url(search_term: str) -> str:
+    '''Encode the common filters straight into the LinkedIn search URL (robust to UI changes).'''
+    params = [f"keywords={quote_plus(search_term)}"]
+    if search_location.strip(): params.append(f"location={quote_plus(search_location.strip())}")
+    if easy_apply_only: params.append("f_AL=true")
+    if date_posted in _DATE_MAP: params.append(f"f_TPR={_DATE_MAP[date_posted]}")
+    if sort_by in _SORT_MAP: params.append(f"sortBy={_SORT_MAP[sort_by]}")
+    exp = [_EXP_MAP[e] for e in experience_level if e in _EXP_MAP]
+    if exp: params.append("f_E=" + quote_plus(",".join(exp)))
+    jt = [_JT_MAP[j] for j in job_type if j in _JT_MAP]
+    if jt: params.append("f_JT=" + quote_plus(",".join(jt)))
+    wt = [_WT_MAP[w] for w in on_site if w in _WT_MAP]
+    if wt: params.append("f_WT=" + quote_plus(",".join(wt)))
+    return "https://www.linkedin.com/jobs/search/?" + "&".join(params)
+
+
+NEW_UI_CARD_XPATH = "//div[@role='button' and starts-with(@componentkey,'job-card-component-ref-')]"
+JOB_CARD_XPATHS = [
+    NEW_UI_CARD_XPATH,                      # LinkedIn "jobs/search-results" layout (2026)
+    "//li[@data-occludable-job-id]",
+    "//li[.//div[@data-job-id]]",
+    "//div[@data-job-id]",
+    "//li[contains(@class,'jobs-search-results__list-item')]",
+    "//li[contains(@class,'scaffold-layout__list-item')]",
+    "//li[.//a[contains(@href,'/jobs/view/')]]",
+    "//div[contains(@class,'job-card-container')]",
+]
+
+def find_job_cards(timeout: int = 20) -> list:
+    '''Return job cards on the current results page, trying several layouts LinkedIn has used.'''
+    end = time.time() + timeout
+    while time.time() < end:
+        for xp in JOB_CARD_XPATHS:
+            cards = driver.find_elements(By.XPATH, xp)
+            if cards:
+                return cards
+        sleep(1)
+    return []
+
+
+def dump_page(tag: str) -> str:
+    '''Save HTML + screenshot of the current page for diagnosing LinkedIn UI changes.'''
+    try:
+        folder = os.path.join(logs_folder_path, "page_dumps")
+        os.makedirs(folder, exist_ok=True)
+        stem = os.path.join(folder, f"{re.sub(r'[^A-Za-z0-9]+', '_', tag)}_{datetime.now().strftime('%Y%m%d_%H%M%S')}")
+        driver.switch_to.default_content()
+        with open(stem + ".html", "w", encoding="utf-8") as f:
+            f.write(driver.page_source)
+        extra = driver.execute_script("""
+            const out = [];
+            document.querySelectorAll('*').forEach(el => { if (el.shadowRoot) out.push('<!-- SHADOW ROOT of #' + (el.id||el.tagName) + ' -->\\n' + el.shadowRoot.innerHTML); });
+            document.querySelectorAll('iframe').forEach((f, i) => { try { out.push('<!-- IFRAME ' + i + ' ' + f.src + ' -->\\n' + f.contentDocument.documentElement.outerHTML); } catch (e) { out.push('<!-- IFRAME ' + i + ' cross-origin ' + f.src + ' -->'); } });
+            return out.join('\\n\\n');""")
+        with open(stem + "_shadow_iframes.html", "w", encoding="utf-8") as f:
+            f.write(extra or "")
+        driver.save_screenshot(stem + ".png")
+        print_lg(f"Saved page snapshot for debugging: {stem}.html / .png  (url: {driver.current_url})")
+        return stem
+    except Exception as e:
+        print_lg("Could not save page snapshot", e)
+        return ""
+
+
+def card_key(card) -> str | None:
+    try:
+        return card.get_dom_attribute('componentkey') or card.get_dom_attribute('data-occludable-job-id') or card.get_dom_attribute('data-job-id')
+    except Exception:
+        return None
+
+
+def refind_card(key: str | None, fallback):
+    '''The new results list re-renders when a card is clicked, so look the card up fresh each time.'''
+    if key and key.startswith('job-card-component-ref-'):
+        found = driver.find_elements(By.XPATH, f"//div[@role='button' and @componentkey='{key}']")
+        if found: return found[0]
+    elif key:
+        found = driver.find_elements(By.XPATH, f"//li[@data-occludable-job-id='{key}'] | //div[@data-job-id='{key}']")
+        if found: return found[0]
+    return fallback
+
+
+def find_easy_apply_modal(timeout: int = 10):
+    '''
+    Locate the Easy Apply dialog. LinkedIn may render it in the main document, inside an iframe, or inside the
+    #interop-outlet shadow root. Leaves the driver switched into the right frame. Returns (modal, where).
+    '''
+    modal_xpath = ("//div[contains(@class,'jobs-easy-apply-modal')] | //div[@role='dialog' and (.//input[@type='file'] or "
+                   ".//*[contains(normalize-space(),'Apply to')] or .//button[contains(@aria-label,'next step') or contains(@aria-label,'Review') or contains(@aria-label,'Submit')])]")
+    end = time.time() + timeout
+    while time.time() < end:
+        driver.switch_to.default_content()
+        found = driver.find_elements(By.XPATH, modal_xpath)
+        if found: return found[0], "main"
+        for i, frame in enumerate(driver.find_elements(By.TAG_NAME, "iframe")):
+            try:
+                driver.switch_to.frame(frame)
+                found = driver.find_elements(By.XPATH, modal_xpath)
+                if found: return found[0], f"iframe {i}"
+            except Exception:
+                pass
+            driver.switch_to.default_content()
+        try:
+            root = driver.find_element(By.ID, "interop-outlet").shadow_root
+            found = root.find_elements(By.CSS_SELECTOR, ".jobs-easy-apply-modal, div[role='dialog']")
+            if found: return found[0], "shadow"
+        except Exception:
+            pass
+        sleep(1)
+    driver.switch_to.default_content()
+    raise NoSuchElementException("Easy Apply dialog not found in page, iframes or shadow DOM")
+
+
 def apply_filters() -> None:
     '''
     Function to apply job search filters
     '''
-    set_search_location()
+    needs_modal = any([companies, location, industry, job_function, job_titles, benefits, commitments, salary,
+                       under_10_applicants, in_your_network, fair_chance_employer])
+    if not needs_modal:
+        print_lg("Filters applied via search URL (location, Easy Apply, date posted, sort, experience, job type, workplace).")
+        global pause_after_filters
+        if pause_after_filters and "Turn off Pause after search" == pyautogui.confirm("These are your configured search results and filters. Adjust them in the browser now if needed, then continue.", "Please check your results", ["Turn off Pause after search", "Look's good, Continue"]):
+            pause_after_filters = False
+        return
 
     try:
         recommended_wait = 1 if click_gap < 1 else 0
@@ -251,7 +385,6 @@ def apply_filters() -> None:
         show_results_button: WebElement = driver.find_element(By.XPATH, '//button[contains(translate(@aria-label, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"), "apply current filters to show")]')
         show_results_button.click()
 
-        global pause_after_filters
         if pause_after_filters and "Turn off Pause after search" == pyautogui.confirm("These are your configured search results and filter. It is safe to change them while this dialog is open, any changes later could result in errors and skipping this search run.", "Please check your results", ["Turn off Pause after search", "Look's good, Continue"]):
             pause_after_filters = False
 
@@ -259,8 +392,8 @@ def apply_filters() -> None:
         print_lg("Setting the preferences failed!")
         # print_lg(e)
 
-    # Click "Easy Apply" filter pill button in the top filter bar (it's outside the "All filters" modal)
-    if easy_apply_only:
+    # Easy Apply is already set through the URL (f_AL=true); the pill click below is only a fallback
+    if easy_apply_only and "f_AL=true" not in driver.current_url:
         try:
             buffer(1)
             easy_apply_btn = WebDriverWait(driver, 5).until(
@@ -286,9 +419,16 @@ def get_page_info() -> tuple[WebElement | None, int | None]:
     Function to get pagination element and current page number
     '''
     try:
-        pagination_element = try_find_by_classes(driver, ["jobs-search-pagination__pages", "artdeco-pagination", "artdeco-pagination__pages"])
-        scroll_to_view(driver, pagination_element)
-        current_page = int(pagination_element.find_element(By.XPATH, "//button[contains(@class, 'active')]").text)
+        new_ui = driver.find_elements(By.XPATH, "//*[@data-testid='pagination-controls-list']")
+        if new_ui:
+            pagination_element = new_ui[0]
+            scroll_to_view(driver, pagination_element)
+            current = pagination_element.find_elements(By.XPATH, ".//button[@aria-current='true' or @aria-current='page']")
+            current_page = int(current[0].text.strip()) if current else 1
+        else:
+            pagination_element = try_find_by_classes(driver, ["jobs-search-pagination__pages", "artdeco-pagination", "artdeco-pagination__pages"])
+            scroll_to_view(driver, pagination_element)
+            current_page = int(pagination_element.find_element(By.XPATH, "//button[contains(@class, 'active')]").text)
     except Exception as e:
         print_lg("Failed to find Pagination element, hence couldn't scroll till end!")
         pagination_element = None
@@ -310,19 +450,67 @@ def get_job_main_details(job: WebElement, blacklisted_companies: set, rejected_j
     * skip: A boolean flag to skip this job
     '''
     skip = False
-    job_details_button = job.find_element(By.TAG_NAME, 'a')  # job.find_element(By.CLASS_NAME, "job-card-list__title")  # Problem in India
+    global last_card_text
+    last_card_text = job.text or ""
+    key = job.get_dom_attribute('componentkey') or ""
+    if key.startswith('job-card-component-ref-'):
+        # New LinkedIn layout: the card itself is the button; <p>s are title, company, location
+        job_id = key.rsplit('-', 1)[-1]
+        info = driver.execute_script("""
+            const ps = [...arguments[0].querySelectorAll('p')].map(p => {
+                const vis = p.querySelector('span[aria-hidden="true"]'); return ((vis || p).textContent || '').trim(); });
+            return ps;""", job)
+        title = (info[0] if info else "").replace("(Verified job)", "").strip()
+        company = info[1] if len(info) > 1 else "Unknown"
+        work_location = info[2] if len(info) > 2 else ""
+        work_style = work_location[work_location.rfind('(')+1:work_location.rfind(')')] if '(' in work_location else ""
+        work_location = work_location[:work_location.rfind('(')].strip() if '(' in work_location else work_location
+        skip = False
+        if company in blacklisted_companies:
+            print_lg(f'Skipping "{title} | {company}" job (Blacklisted Company). Job ID: {job_id}!'); skip = True
+        elif job_id in rejected_jobs:
+            print_lg(f'Skipping previously rejected "{title} | {company}" job. Job ID: {job_id}!'); skip = True
+        elif any(re.match(r"^Applied( \d| on |$)", l.strip()) for l in last_card_text.split("\n")):
+            print_lg(f'Already applied to "{title} | {company}" job. Job ID: {job_id}!'); skip = True
+        if not skip:
+            scroll_to_view(driver, job, True)
+            try: job.click()
+            except Exception: driver.execute_script("arguments[0].click();", job)
+            # wait for the detail pane to switch to this job
+            end = time.time() + 6
+            while time.time() < end and f"currentJobId={job_id}" not in driver.current_url: sleep(0.3)
+            buffer(click_gap)
+        return (job_id, title, company, work_location, work_style, skip)
+
+    try: job_details_button = job.find_element(By.XPATH, ".//a[contains(@href,'/jobs/view/') or contains(@href,'currentJobId')]")
+    except NoSuchElementException: job_details_button = job.find_element(By.TAG_NAME, 'a')
     scroll_to_view(driver, job_details_button, True)
-    job_id = job.get_dom_attribute('data-occludable-job-id')
-    title = job_details_button.text
-    title = title[:title.find("\n")]
-    # company = job.find_element(By.CLASS_NAME, "job-card-container__primary-description").text
-    # work_location = job.find_element(By.CLASS_NAME, "job-card-container__metadata-item").text
-    other_details = job.find_element(By.CLASS_NAME, 'artdeco-entity-lockup__subtitle').text
-    index = other_details.find(' · ')
-    company = other_details[:index]
-    work_location = other_details[index+3:]
-    work_style = work_location[work_location.rfind('(')+1:work_location.rfind(')')]
-    work_location = work_location[:work_location.rfind('(')].strip()
+    job_id = job.get_dom_attribute('data-occludable-job-id') or job.get_dom_attribute('data-job-id')
+    if not job_id:
+        try: job_id = job.find_element(By.XPATH, ".//*[@data-job-id]").get_dom_attribute('data-job-id')
+        except NoSuchElementException: pass
+    if not job_id:
+        m = re.search(r"(?:/jobs/view/|currentJobId=)(\d+)", job_details_button.get_attribute('href') or "")
+        job_id = m.group(1) if m else "unknown"
+    lines = [l.strip() for l in job.text.split("\n") if l.strip()]
+    title = (job_details_button.text or (lines[0] if lines else "")).split("\n")[0].strip()
+    try:
+        other_details = job.find_element(By.CLASS_NAME, 'artdeco-entity-lockup__subtitle').text
+        index = other_details.find(' · ')
+        company = other_details[:index] if index > -1 else other_details
+        work_location = other_details[index+3:] if index > -1 else ""
+    except NoSuchElementException:
+        # Fallback: card text is usually  title / (title again) / company / location ...
+        rest = [l for l in lines if l != title]
+        company = rest[0] if rest else "Unknown"
+        work_location = rest[1] if len(rest) > 1 else ""
+    try:
+        company = job.find_element(By.CLASS_NAME, 'artdeco-entity-lockup__subtitle').text.split(' · ')[0] or company
+    except NoSuchElementException: pass
+    try: work_location = job.find_element(By.CLASS_NAME, 'artdeco-entity-lockup__caption').text or work_location
+    except NoSuchElementException: pass
+    work_style = work_location[work_location.rfind('(')+1:work_location.rfind(')')] if '(' in work_location else ""
+    work_location = work_location[:work_location.rfind('(')].strip() if '(' in work_location else work_location.strip()
     
     # Skip if previously rejected due to blacklist or already applied
     if company in blacklisted_companies:
@@ -348,26 +536,45 @@ def get_job_main_details(job: WebElement, blacklisted_companies: set, rejected_j
 
 
 # Function to check for Blacklisted words in About Company
-def check_blacklist(rejected_jobs: set, job_id: str, company: str, blacklisted_companies: set) -> tuple[set, set, WebElement] | ValueError:
-    jobs_top_card = try_find_by_classes(driver, ["job-details-jobs-unified-top-card__primary-description-container","job-details-jobs-unified-top-card__primary-description","jobs-unified-top-card__primary-description","jobs-details__main-content"])
-    about_company_org = find_by_class(driver, "jobs-company__box")
-    scroll_to_view(driver, about_company_org)
-    about_company_org = about_company_org.text
+def check_blacklist(rejected_jobs: set, job_id: str, company: str, blacklisted_companies: set) -> tuple[set, set, WebElement | None]:
+    '''
+    Raises ValueError ONLY when a blacklisted word is found in "About the company".
+    Missing page elements (LinkedIn layout changes) never cause a skip.
+    '''
+    jobs_top_card = None
+    try:
+        jobs_top_card = try_find_by_classes(driver, ["job-details-jobs-unified-top-card__primary-description-container","job-details-jobs-unified-top-card__primary-description","jobs-unified-top-card__primary-description","jobs-details__main-content"])
+    except Exception:
+        pass
+    about_company_org = ""
+    legacy = driver.find_elements(By.CLASS_NAME, "jobs-company__box")
+    if legacy:
+        scroll_to_view(driver, legacy[0])
+        about_company_org = legacy[0].text
+    else:
+        # New layout: <h2>About the company</h2> inside a card; take the text of the nearest container that has content
+        for xp in ["//h2[normalize-space()='About the company']/../..", "//h2[normalize-space()='About the company']/../../.."]:
+            found = driver.find_elements(By.XPATH, xp)
+            if found:
+                about_company_org = driver.execute_script("return arguments[0].innerText;", found[0]) or ""
+                if len(about_company_org) > 40: break
     about_company = about_company_org.lower()
-    skip_checking = False
-    for word in about_company_good_words:
-        if word.lower() in about_company:
-            print_lg(f'Found the word "{word}". So, skipped checking for blacklist words.')
-            skip_checking = True
-            break
-    if not skip_checking:
-        for word in about_company_bad_words: 
-            if word.lower() in about_company: 
-                rejected_jobs.add(job_id)
-                blacklisted_companies.add(company)
-                raise ValueError(f'\n"{about_company_org}"\n\nContains "{word}".')
-    buffer(click_gap)
-    scroll_to_view(driver, jobs_top_card)
+    if about_company:
+        skip_checking = False
+        for word in about_company_good_words:
+            if word.lower() in about_company:
+                print_lg(f'Found the word "{word}". So, skipped checking for blacklist words.')
+                skip_checking = True
+                break
+        if not skip_checking:
+            for word in about_company_bad_words:
+                if word.lower() in about_company:
+                    rejected_jobs.add(job_id)
+                    blacklisted_companies.add(company)
+                    raise ValueError(f'\n"{about_company_org}"\n\nContains "{word}".')
+    if jobs_top_card is not None:
+        buffer(click_gap)
+        scroll_to_view(driver, jobs_top_card)
     return rejected_jobs, blacklisted_companies, jobs_top_card
 
 
@@ -407,18 +614,25 @@ def get_job_description(
         ##<
         experience_required = "Unknown"
         found_masters = 0
-        jobDescription = find_by_class(driver, "jobs-box__html-content").text
+        new_desc = driver.find_elements(By.XPATH, "//*[@data-testid='expandable-text-box']")
+        if new_desc:
+            for more in driver.find_elements(By.XPATH, "//*[@data-testid='expandable-text-button']"):
+                try: driver.execute_script("arguments[0].click();", more)
+                except Exception: pass
+            jobDescription = driver.execute_script("return arguments[0].innerText;", new_desc[0]) or new_desc[0].get_attribute("textContent")
+        else:
+            jobDescription = find_by_class(driver, "jobs-box__html-content").text
         jobDescriptionLow = jobDescription.lower()
         skip = False
         skipReason = None
         skipMessage = None
         for word in bad_words:
-            if word.lower() in jobDescriptionLow:
+            if re.search(r"(?<![\w.])" + re.escape(word.lower()) + r"(?![\w])", jobDescriptionLow):   # whole word: ".NET" must not match "site.net"
                 skipMessage = f'\n{jobDescription}\n\nContains bad word "{word}". Skipping this job!\n'
                 skipReason = "Found a Bad Word in About Job"
                 skip = True
                 break
-        if not skip and security_clearance == False and ('polygraph' in jobDescriptionLow or 'clearance' in jobDescriptionLow or 'secret' in jobDescriptionLow):
+        if not skip and security_clearance == False and re.search(r"polygraph|security clearance|secret clearance|top secret|ts/sci|clearance (is )?required|active clearance|government clearance", jobDescriptionLow):
             skipMessage = f'\n{jobDescription}\n\nFound "Clearance" or "Polygraph". Skipping this job!\n'
             skipReason = "Asking for Security clearance"
             skip = True
@@ -446,7 +660,7 @@ def get_job_description(
 def upload_resume(modal: WebElement, resume: str) -> tuple[bool, str]:
     try:
         modal.find_element(By.NAME, "file").send_keys(os.path.abspath(resume))
-        return True, os.path.basename(default_resume_path)
+        return True, os.path.basename(resume)
     except: return False, "Previous resume"
 
 # Function to answer common questions for Easy Apply
@@ -892,7 +1106,9 @@ def apply_to_jobs(search_terms: list[str]) -> None:
 
     if randomize_search_order:  shuffle(search_terms)
     for searchTerm in search_terms:
-        driver.get(f"https://www.linkedin.com/jobs/search/?keywords={searchTerm}")
+        search_url = build_search_url(searchTerm)
+        driver.get(search_url)
+        print_lg(f"Search URL: {search_url}")
         print_lg("\n________________________________________________________________________________________________________________________\n")
         print_lg(f'\n>>>> Now searching for "{searchTerm}" <<<<\n\n')
 
@@ -902,21 +1118,35 @@ def apply_to_jobs(search_terms: list[str]) -> None:
         try:
             while current_count < switch_number:
                 # Wait until job listings are loaded
-                wait.until(EC.presence_of_all_elements_located((By.XPATH, "//li[@data-occludable-job-id]")))
+                job_listings = find_job_cards()
+                if not job_listings:
+                    if "No matching jobs" in driver.page_source or "No jobs found" in driver.page_source:
+                        print_lg(f'No jobs found for "{searchTerm}" with current filters/location.')
+                    else:
+                        print_lg("Couldn't find any job cards on the results page - LinkedIn layout may have changed.")
+                        dump_page(f"no_job_cards_{searchTerm}")
+                    break
 
                 pagination_element, current_page = get_page_info()
 
                 # Find all job listings in current page
                 buffer(3)
-                job_listings = driver.find_elements(By.XPATH, "//li[@data-occludable-job-id]")  
+                job_listings = find_job_cards(5)
 
             
-                for job in job_listings:
+                card_keys = [(card_key(j), j) for j in job_listings]
+                for key, job in card_keys:
                     if keep_screen_awake: pyautogui.press('shiftright')
                     if current_count >= switch_number: break
                     print_lg("\n-@-\n")
 
-                    job_id,title,company,work_location,work_style,skip = get_job_main_details(job, blacklisted_companies, rejected_jobs)
+                    try:
+                        driver.switch_to.default_content()
+                        job = refind_card(key, job)
+                        job_id,title,company,work_location,work_style,skip = get_job_main_details(job, blacklisted_companies, rejected_jobs)
+                    except (StaleElementReferenceException, NoSuchElementException) as e:
+                        print_lg(f"Couldn't read job card {key}, skipping it.", e.__class__.__name__)
+                        continue
                     
                     if skip: continue
                     # Redundant fail safe check for applied jobs!
@@ -990,10 +1220,29 @@ def apply_to_jobs(search_terms: list[str]) -> None:
                             time_posted_text = time_posted_text.replace("Reposted", "")
                         date_listed = calculate_date_posted(time_posted_text.strip())
                     except Exception as e:
-                        print_lg("Failed to calculate the date posted!",e)
+                        m = re.search(r"(Reposted\s+)?(\d+\s+\w+\s+ago)", last_card_text)
+                        if m:
+                            reposted = bool(m.group(1))
+                            try: date_listed = calculate_date_posted(m.group(2))
+                            except Exception: pass
+                        else:
+                            print_lg("Failed to calculate the date posted!",e)
 
 
                     description, experience_required, skip, reason, message = get_job_description()
+                    ##> ------ ATS resume tailoring ------
+                    tailored_resume_path = None
+                    if not skip and tailor_resume_per_job and description != "Unknown":
+                        try:
+                            tailored_resume_path, ats_report = generate_for_job(description, title, company, job_id, target_score=ats_target_score, log=print_lg)
+                            print_lg(f"[ATS] {title} | {company}: score {ats_report['base_score']} -> {ats_report['score']}. Resume: {tailored_resume_path}")
+                            if ats_report["score"] < min_ats_score_to_apply:
+                                skip, reason = True, f"ATS score {ats_report['score']} below min_ats_score_to_apply"
+                                message = f"Missing keywords: {ats_report['missing']}"
+                        except Exception as e:
+                            critical_error_log("Resume tailoring failed, falling back to default resume", e)
+                            tailored_resume_path = None
+                    ##<
                     if skip:
                         print_lg(message)
                         failed_job(job_id, job_link, resume, date_listed, reason, message, "Skipped", screenshot_name)
@@ -1021,72 +1270,101 @@ def apply_to_jobs(search_terms: list[str]) -> None:
 
                     uploaded = False
                     # Case 1: Easy Apply Button
-                    if try_xp(driver, ".//button[contains(@class,'jobs-apply-button') and contains(@class, 'artdeco-button--3') and contains(@aria-label, 'Easy')]"):
-                        try: 
+                    if try_xp(driver, "//button[@aria-label='Easy Apply to this job'] | //button[contains(@class,'jobs-apply-button') and contains(@class, 'artdeco-button--3') and contains(@aria-label, 'Easy')]"):
+                        sdui_dialog = sdui.find_dialog(driver, 8)
+                        if sdui_dialog is not None:
+                            # LinkedIn's new Easy Apply dialog (2026)
+                            resume = os.path.basename(tailored_resume_path) if tailored_resume_path else "Previous resume"
                             try:
-                                errored = ""
-                                modal = find_by_class(driver, "jobs-easy-apply-modal")
-                                wait_span_click(modal, "Next", 1)
-                                # if description != "Unknown":
-                                #     resume = create_custom_resume(description)
-                                resume = "Previous resume"
-                                next_button = True
-                                questions_list = set()
-                                next_counter = 0
-                                while next_button:
-                                    next_counter += 1
-                                    if next_counter >= 15: 
-                                        if pause_at_failed_question:
-                                            screenshot(driver, job_id, "Needed manual intervention for failed question")
-                                            pyautogui.alert("Couldn't answer one or more questions.\nPlease click \"Continue\" once done.\nDO NOT CLICK Back, Next or Review button in LinkedIn.\n\n\n\n\nYou can turn off \"Pause at failed question\" setting in config.py", "Help Needed", "Continue")
-                                            next_counter = 1
-                                            continue
-                                        if questions_list: print_lg("Stuck for one or some of the following questions...", questions_list)
-                                        screenshot_name = screenshot(driver, job_id, "Failed at questions")
-                                        errored = "stuck"
-                                        raise Exception("Seems like stuck in a continuous loop of next, probably because of new questions.")
-                                    questions_list = answer_questions(modal, questions_list, work_location, job_description=description)
-                                    if useNewResume and not uploaded: uploaded, resume = upload_resume(modal, default_resume_path)
-                                    try: next_button = modal.find_element(By.XPATH, './/span[normalize-space(.)="Review"]') 
-                                    except NoSuchElementException:  next_button = modal.find_element(By.XPATH, './/button[contains(span, "Next")]')
-                                    try: next_button.click()
-                                    except ElementClickInterceptedException: break    # Happens when it tries to click Next button in About Company photos section
-                                    buffer(click_gap)
+                                submitted, sdui_reason, questions_list, uploaded = sdui.apply(
+                                    driver, tailored_resume_path or (default_resume_path if useNewResume else None), description,
+                                    confirm=pyautogui.confirm, alert=pyautogui.alert, dump=dump_page)
+                                if questions_list:
+                                    print_lg("Answered:", *[f"  {q[0]} -> {q[1]}  [{q[3]}]" for q in questions_list])
+                                if not submitted:
+                                    raise Exception(sdui_reason)
+                                date_applied = datetime.now()
+                                print_lg(f"Submitted Easy Apply for {title} | {company}")
+                            except Exception as e:
+                                print_lg("Failed to Easy apply!", e)
+                                screenshot_name = screenshot(driver, job_id, "Failed Easy Apply")
+                                dump_page(f"easy_apply_failed_{job_id}")
+                                failed_job(job_id, job_link, resume, date_listed, f"Easy Apply: {e}", e, application_link, screenshot_name)
+                                failed_count += 1
+                                sdui.discard(driver)
+                                continue
+                        else:
+                            try: 
+                                try:
+                                    errored = ""
+                                    try:
+                                        modal, modal_where = find_easy_apply_modal()
+                                        print_lg(f"Easy Apply dialog found ({modal_where})")
+                                    except NoSuchElementException:
+                                        dump_page(f"easy_apply_modal_not_found_{job_id}")
+                                        raise
+                                    wait_span_click(modal, "Next", 1)
+                                    # if description != "Unknown":
+                                    #     resume = create_custom_resume(description)
+                                    resume = "Previous resume"
+                                    next_button = True
+                                    questions_list = set()
+                                    next_counter = 0
+                                    while next_button:
+                                        next_counter += 1
+                                        if next_counter >= 15: 
+                                            if pause_at_failed_question:
+                                                screenshot(driver, job_id, "Needed manual intervention for failed question")
+                                                pyautogui.alert("Couldn't answer one or more questions.\nPlease click \"Continue\" once done.\nDO NOT CLICK Back, Next or Review button in LinkedIn.\n\n\n\n\nYou can turn off \"Pause at failed question\" setting in config.py", "Help Needed", "Continue")
+                                                next_counter = 1
+                                                continue
+                                            if questions_list: print_lg("Stuck for one or some of the following questions...", questions_list)
+                                            screenshot_name = screenshot(driver, job_id, "Failed at questions")
+                                            errored = "stuck"
+                                            raise Exception("Seems like stuck in a continuous loop of next, probably because of new questions.")
+                                        questions_list = answer_questions(modal, questions_list, work_location, job_description=description)
+                                        if tailored_resume_path and not uploaded: uploaded, resume = upload_resume(modal, tailored_resume_path)
+                                        elif useNewResume and not uploaded: uploaded, resume = upload_resume(modal, default_resume_path)
+                                        try: next_button = modal.find_element(By.XPATH, './/span[normalize-space(.)="Review"]') 
+                                        except NoSuchElementException:  next_button = modal.find_element(By.XPATH, './/button[contains(span, "Next")]')
+                                        try: next_button.click()
+                                        except ElementClickInterceptedException: break    # Happens when it tries to click Next button in About Company photos section
+                                        buffer(click_gap)
 
-                            except NoSuchElementException: errored = "nose"
-                            finally:
-                                if questions_list and errored != "stuck": 
-                                    print_lg("Answered the following questions...", questions_list)
-                                    print("\n\n" + "\n".join(str(question) for question in questions_list) + "\n\n")
-                                wait_span_click(driver, "Review", 1, scrollTop=True)
-                                cur_pause_before_submit = pause_before_submit
-                                if errored != "stuck" and cur_pause_before_submit:
-                                    decision = pyautogui.confirm('1. Please verify your information.\n2. If you edited something, please return to this final screen.\n3. DO NOT CLICK "Submit Application".\n\n\n\n\nYou can turn off "Pause before submit" setting in config.py\nTo TEMPORARILY disable pausing, click "Disable Pause"', "Confirm your information",["Disable Pause", "Discard Application", "Submit Application"])
-                                    if decision == "Discard Application": raise Exception("Job application discarded by user!")
-                                    pause_before_submit = False if "Disable Pause" == decision else True
-                                    # try_xp(modal, ".//span[normalize-space(.)='Review']")
-                                follow_company(modal)
-                                if wait_span_click(driver, "Submit application", 2, scrollTop=True): 
-                                    date_applied = datetime.now()
-                                    if not wait_span_click(driver, "Done", 2): actions.send_keys(Keys.ESCAPE).perform()
-                                elif errored != "stuck" and cur_pause_before_submit and "Yes" in pyautogui.confirm("You submitted the application, didn't you 😒?", "Failed to find Submit Application!", ["Yes", "No"]):
-                                    date_applied = datetime.now()
-                                    wait_span_click(driver, "Done", 2)
-                                else:
-                                    print_lg("Since, Submit Application failed, discarding the job application...")
-                                    # if screenshot_name == "Not Available":  screenshot_name = screenshot(driver, job_id, "Failed to click Submit application")
-                                    # else:   screenshot_name = [screenshot_name, screenshot(driver, job_id, "Failed to click Submit application")]
-                                    if errored == "nose": raise Exception("Failed to click Submit application 😑")
+                                except NoSuchElementException: errored = "nose"
+                                finally:
+                                    if questions_list and errored != "stuck": 
+                                        print_lg("Answered the following questions...", questions_list)
+                                        print("\n\n" + "\n".join(str(question) for question in questions_list) + "\n\n")
+                                    wait_span_click(driver, "Review", 1, scrollTop=True)
+                                    cur_pause_before_submit = pause_before_submit
+                                    if errored != "stuck" and cur_pause_before_submit:
+                                        decision = pyautogui.confirm('1. Please verify your information.\n2. If you edited something, please return to this final screen.\n3. DO NOT CLICK "Submit Application".\n\n\n\n\nYou can turn off "Pause before submit" setting in config.py\nTo TEMPORARILY disable pausing, click "Disable Pause"', "Confirm your information",["Disable Pause", "Discard Application", "Submit Application"])
+                                        if decision == "Discard Application": raise Exception("Job application discarded by user!")
+                                        pause_before_submit = False if "Disable Pause" == decision else True
+                                        # try_xp(modal, ".//span[normalize-space(.)='Review']")
+                                    follow_company(modal)
+                                    if wait_span_click(driver, "Submit application", 2, scrollTop=True): 
+                                        date_applied = datetime.now()
+                                        if not wait_span_click(driver, "Done", 2): actions.send_keys(Keys.ESCAPE).perform()
+                                    elif errored != "stuck" and cur_pause_before_submit and "Yes" in pyautogui.confirm("You submitted the application, didn't you 😒?", "Failed to find Submit Application!", ["Yes", "No"]):
+                                        date_applied = datetime.now()
+                                        wait_span_click(driver, "Done", 2)
+                                    else:
+                                        print_lg("Since, Submit Application failed, discarding the job application...")
+                                        # if screenshot_name == "Not Available":  screenshot_name = screenshot(driver, job_id, "Failed to click Submit application")
+                                        # else:   screenshot_name = [screenshot_name, screenshot(driver, job_id, "Failed to click Submit application")]
+                                        if errored == "nose": raise Exception("Failed to click Submit application 😑")
 
 
-                        except Exception as e:
-                            print_lg("Failed to Easy apply!")
-                            # print_lg(e)
-                            critical_error_log("Somewhere in Easy Apply process",e)
-                            failed_job(job_id, job_link, resume, date_listed, "Problem in Easy Applying", e, application_link, screenshot_name)
-                            failed_count += 1
-                            discard_job()
-                            continue
+                            except Exception as e:
+                                print_lg("Failed to Easy apply!")
+                                # print_lg(e)
+                                critical_error_log("Somewhere in Easy Apply process",e)
+                                failed_job(job_id, job_link, resume, date_listed, "Problem in Easy Applying", e, application_link, screenshot_name)
+                                failed_count += 1
+                                discard_job()
+                                continue
                     else:
                         # Case 2: Apply externally
                         skip, application_link, tabs_count = external_apply(pagination_element, job_id, job_link, resume, date_listed, application_link, screenshot_name)
@@ -1096,7 +1374,7 @@ def apply_to_jobs(search_terms: list[str]) -> None:
                         if skip: continue
 
                     submitted_jobs(job_id, title, company, work_location, work_style, description, experience_required, skills, hr_name, hr_link, resume, reposted, date_listed, date_applied, job_link, application_link, questions_list, connect_request)
-                    if uploaded:   useNewResume = False
+                    if uploaded and not tailored_resume_path:   useNewResume = False
 
                     print_lg(f'Successfully saved "{title} | {company}" job. Job ID: {job_id} info')
                     current_count += 1
@@ -1117,8 +1395,13 @@ def apply_to_jobs(search_terms: list[str]) -> None:
                     print_lg(f"\n>-> Didn't find Page {current_page+1}. Probably at the end page of results!\n")
                     break
 
+        except TimeoutException as e:
+            print_lg(f'Timed out waiting for the page while searching "{searchTerm}". Moving to next search term.')
+            dump_page(f"timeout_{searchTerm}")
+            continue
         except (NoSuchWindowException, WebDriverException) as e:
             print_lg("Browser window closed or session is invalid. Ending application process.", e)
+            dump_page("webdriver_error")
             raise e # Re-raise to be caught by main
         except Exception as e:
             print_lg("Failed to find Job listings!")

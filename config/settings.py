@@ -57,6 +57,22 @@ generated_resume_path = "all resumes/" # (In Development)
 
 
 
+# >>>>>>>>>>> ATS RESUME TAILORING (per job) <<<<<<<<<<<
+# Generate a JD-tailored, ATS-friendly PDF resume for every job and upload it in Easy Apply.
+# Facts come ONLY from config/master_resume.json. Uses the LLM configured in config/secrets.py (llm_api_url, llm_api_key, llm_model).
+tailor_resume_per_job = True        # True or False
+ats_target_score = 80               # 0-100. Tailoring re-tries once if below this.
+min_ats_score_to_apply = 50         # 0-100. Skip jobs whose BEST tailored score is below this (real skill gap). 0 = never skip.
+# If tailoring fails (API error etc.) the bot falls back to default_resume_path.
+
+# When an Easy Apply question isn't covered by config/*.py or a saved answer, ask me in a pop-up
+# (AI suggestion prefilled). The answer is saved in config/answers_cache.json and reused automatically.
+ask_new_questions = True            # True or False. False = let the AI answer on its own.
+
+
+
+
+
 # >>>>>>>>>>> Global Settings <<<<<<<<<<<
 
 # Directory and name of the files where history of applied jobs is saved (Sentence after the last "/" will be considered as the file name).

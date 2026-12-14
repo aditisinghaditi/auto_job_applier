@@ -5,3 +5,6 @@ openai
 flask-cors
 flask
 python-dotenv
+selenium
+pypdf
+reportlab==4.2.5

@@ -1,0 +1,77 @@
+{
+  "_comment": "SOURCE OF TRUTH for every tailored resume. The AI may only rephrase, reorder and select from what is written here - it is told never to invent skills, employers, dates or numbers. Add anything true that is missing (skills, bullets, metrics) and it becomes available for tailoring. Put extra truthful skills you don't want shown by default in 'additional_skills'.",
+  "name": "Your Name",
+  "headline": "Software Engineer",
+  "contact": {
+    "email": "you@example.com",
+    "phone": "+00-0000000000",
+    "location": "City, Country",
+    "linkedin": "linkedin.com/in/your-profile",
+    "other": "github.com/your-handle"
+  },
+  "summary": "Software Engineer with N+ years of experience in ...",
+  "skills": {
+    "Languages": [
+      "Python",
+      "SQL"
+    ],
+    "Frameworks": [
+      "Django",
+      "FastAPI"
+    ],
+    "Cloud & DevOps": [
+      "AWS",
+      "Docker",
+      "Kubernetes"
+    ]
+  },
+  "additional_skills": [
+    "System Design",
+    "Code Reviews",
+    "Mentoring"
+  ],
+  "experience": [
+    {
+      "title": "Senior Software Engineer",
+      "company": "Company A",
+      "location": "City",
+      "dates": "01/2022 - Present",
+      "bullets": [
+        "Built X using Y, improving Z by N%.",
+        "Designed ..."
+      ]
+    },
+    {
+      "title": "Software Engineer",
+      "company": "Company B",
+      "location": "City",
+      "dates": "01/2019 - 12/2021",
+      "bullets": [
+        "Developed ..."
+      ]
+    }
+  ],
+  "projects": [
+    {
+      "name": "Project name",
+      "dates": "2025",
+      "bullets": [
+        "What you built, with which technologies, and the result."
+      ]
+    }
+  ],
+  "education": [
+    {
+      "degree": "B.E. in Computer Science",
+      "school": "University",
+      "dates": "2015 - 2019",
+      "details": ""
+    }
+  ],
+  "certifications": [
+    "Certification - Issuer"
+  ],
+  "achievements": [
+    "Achievement"
+  ]
+}

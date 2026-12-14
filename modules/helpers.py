@@ -25,9 +25,8 @@ import json
 import pathlib
 
 from time import sleep
-from random import randint
+from random import randint, uniform
 from datetime import datetime, timedelta
-from pyautogui import alert
 from pprint import pprint
 
 from config.settings import logs_folder_path
@@ -143,7 +142,7 @@ def print_lg(*msgs: str | dict, end: str = "\n", pretty: bool = False, flush: bo
                 file.write(str(message) + end)
     except Exception as e:
         trail = f'Skipped saving this message: "{message}" to log.txt!' if from_critical else "We'll try one more time to log..."
-        alert(f"log.txt in {logs_folder_path} is open or is occupied by another program! Please close it! {trail}", "Failed Logging")
+        print(f"WARNING: log.txt in {logs_folder_path} is open or occupied! {trail}")
         if not from_critical:
             critical_error_log("Log.txt is open or is occupied by another program!", e)
 #>
@@ -151,38 +150,37 @@ def print_lg(*msgs: str | dict, end: str = "\n", pretty: bool = False, flush: bo
 
 def buffer(speed: int=0) -> None:
     '''
-    Function to wait within a period of selected random range.
+    Function to wait with randomized human-like delays for anti-detection.
     * Will not wait if input `speed <= 0`
-    * Will wait within a random range of 
-      - `0.6 to 1.0 secs` if `1 <= speed < 2`
-      - `1.0 to 1.8 secs` if `2 <= speed < 3`
-      - `1.8 to speed secs` if `3 <= speed`
+    * `speed = 1` → 1.0 to 2.5 secs
+    * `speed = 2` → 1.5 to 3.5 secs
+    * `speed >= 3` → 2.0 to speed+2.0 secs
     '''
-    if speed<=0:
+    if speed <= 0:
         return
-    elif speed <= 1 and speed < 2:
-        return sleep(randint(6,10)*0.1)
-    elif speed <= 2 and speed < 3:
-        return sleep(randint(10,18)*0.1)
+    elif speed >= 1 and speed < 2:
+        return sleep(uniform(1.0, 2.5))
+    elif speed >= 2 and speed < 3:
+        return sleep(uniform(1.5, 3.5))
     else:
-        return sleep(randint(18,round(speed)*10)*0.1)
+        return sleep(uniform(2.0, speed + 2.0))
     
 
 def manual_login_retry(is_logged_in: callable, limit: int = 2) -> None:
     '''
-    Function to ask and validate manual login
+    Function to ask and validate manual login via terminal
     '''
     count = 0
     while not is_logged_in():
-        from pyautogui import alert
         print_lg("Seems like you're not logged in!")
-        button = "Confirm Login"
-        message = 'After you successfully Log In, please click "{}" button below.'.format(button)
         if count > limit:
-            button = "Skip Confirmation"
-            message = 'If you\'re seeing this message even after you logged in, Click "{}". Seems like auto login confirmation failed!'.format(button)
+            print_lg("If you're seeing this even after logging in, the auto-check may have failed. Proceeding anyway.")
+            return
         count += 1
-        if alert(message, "Login Required", button) and count > limit: return
+        try:
+            input("Please log in manually in the browser, then press Enter here to continue...")
+        except:
+            return
 
 
 

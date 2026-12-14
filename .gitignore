@@ -12,3 +12,17 @@ secrets.py
 config/personals.py
 .venv
 apikeys.py
+config/master_resume.json
+
+# ---- Private: credentials & personal data (templates live in config/examples/) ----
+config/secrets.py
+config/personals.py
+config/questions.py
+config/master_resume.json
+config/answers_cache.json
+config/learned_answers.json
+config/unknown_questions.txt
+
+# ---- Local environment / OS ----
+venv/
+.DS_Store
