@@ -1,3 +1,9 @@
+# Author:     Aditi
+# GitHub:     https://github.com/aditisinghaditi/auto_job_applier
+# Copyright (C) 2026 Aditi
+# License:    GNU Affero General Public License v3.0 (part of a fork of
+#             https://github.com/GodsScion/Auto_job_applier_linkedIn)
+
 '''
 First-time setup: copies the config templates into place (never overwrites existing files).
 

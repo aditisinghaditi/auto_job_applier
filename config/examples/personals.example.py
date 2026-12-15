@@ -19,9 +19,9 @@ version:    2024.11.28.16.00
 # >>>>>>>>>>> Easy Apply Questions & Inputs <<<<<<<<<<<
 
 # Your legal name
-first_name = "Sai"                 # Your first name in quotes Eg: "First", "Sai"
-middle_name = "Vignesh"            # Your name in quotes Eg: "Middle", "Vignesh", ""
-last_name = "Golla"                # Your last name in quotes Eg: "Last", "Golla"
+first_name = "First"               # Your first name in quotes Eg: "First"
+middle_name = ""                   # Your middle name in quotes Eg: "Middle" or ""
+last_name = "Last"                 # Your last name in quotes Eg: "Last"
 
 # Phone number (required), make sure it's valid.
 phone_number = "9876543210"        # Enter your 10 digit number in quotes Eg: "9876543210"

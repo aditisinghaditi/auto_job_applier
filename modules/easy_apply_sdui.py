@@ -1,3 +1,9 @@
+# Author:     Aditi
+# GitHub:     https://github.com/aditisinghaditi/auto_job_applier
+# Copyright (C) 2026 Aditi
+# License:    GNU Affero General Public License v3.0 (part of a fork of
+#             https://github.com/GodsScion/Auto_job_applier_linkedIn)
+
 '''
 Easy Apply for LinkedIn's 2026 "SDUI" dialog:
   <dialog data-testid="dialog"> ... <div data-sdui-screen="...easyapply.EasyApply"> ... <footer><button>Next</button></footer>
