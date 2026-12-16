@@ -132,4 +132,9 @@ Your support, whether through donations big or small or simply spreading the wor
 Gratefully yours 🙏🏻,
 Sai Vignesh Golla
 '''
+# Email reply tracking
+email_sync_interval_minutes = 30   # While the UI (app.py) runs, check email this often. 0 = only when you click "Sync email"
+email_lookback_days = 60           # How far back the first sync reads
+email_use_ai = True                # Ask the AI about emails the rules can't classify (only emails already matched to one of your applications; first 1,500 characters)
+
 ############################################################################################################

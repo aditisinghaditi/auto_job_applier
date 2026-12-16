@@ -1,199 +1,249 @@
 <!-- ##> ------ Karthik Sarode : karthik.sarode23@gmail.com - UI for excel files ------ -->
+<!-- Email status tracking, filters and search: Aditi, 2026 -->
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Applied Jobs</title>
     <style>
-        body { font-family: Arial, sans-serif; margin: 20px; }
-        table { 
-            border-collapse: collapse; 
-            width: 100%;
-            margin-top: 20px;
-        }
-        th, td { 
-            border: 1px solid #ddd; 
-            padding: 12px; 
-            text-align: left; 
-        }
-        th { 
-            background-color: #f4f4f4; 
-            font-weight: bold;
-        }
-        tr:nth-child(even) { background-color: #f8f8f8; }
-        a { 
-            color: #0066cc;
-            text-decoration: none;
-        }
+        :root { --ink:#1d2329; --mute:#5c6670; --line:#dde2e6; --bg:#fff; --soft:#f4f6f8; --blue:#0a58ca; }
+        * { box-sizing: border-box; }
+        body { font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; margin: 0; color: var(--ink); background: var(--bg); }
+        .container { max-width: 1280px; margin: 0 auto; padding: 24px 20px 60px; }
+        header { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: end; justify-content: space-between; }
+        h1 { margin: 0; font-size: 28px; }
+        .sync { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+        .sync small { color: var(--mute); max-width: 520px; }
+        .sync small.err { color: #b42318; }
+        button { font-weight: 600; font-size: 14px; font-family: inherit; min-height: 40px; padding: 0 16px; border: 0; border-radius: 6px; background: var(--ink); color: #fff; cursor: pointer; }
+        button:disabled { opacity: .55; cursor: wait; }
+        button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+        .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 22px 0 12px; }
+        .chip { background: var(--soft); color: var(--ink); border: 2px solid transparent; font-weight: 500; min-height: 36px; }
+        .chip b { margin-left: 6px; }
+        .chip[aria-pressed="true"] { border-color: var(--ink); }
+        input[type=search] { width: 100%; max-width: 420px; font-size: 16px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 6px; }
+        .scroll { overflow-x: auto; margin-top: 14px; }
+        table { border-collapse: collapse; width: 100%; }
+        th, td { border-bottom: 1px solid var(--line); padding: 10px 12px; text-align: left; vertical-align: top; }
+        th { background: var(--soft); font-weight: 600; font-size: 13px; position: sticky; top: 0; }
+        a { color: var(--blue); text-decoration: none; }
         a:hover { text-decoration: underline; }
-        .container {
-            max-width: 1200px;
-            margin: 0 auto;
-        }
-        .sl-column {
-            width: 50px;
-            text-align: center;
-        }
-        .sort-button {
-            background: none;
-            border: none;
-            cursor: pointer;
-            padding: 0 5px;
-            font-size: 12px;
-        }
-        .sort-button:hover {
-            color: #0066cc;
-        }
-        .applied-column {
-            width: 70px;
-            text-align: center;
-        }
-        .tick {
-            color: #4CAF50;
-            font-weight: bold;
-        }
+        .sl-column { width: 50px; text-align: center; color: var(--mute); }
+        .sort-button { background: none; border: none; cursor: pointer; padding: 0 5px; font-size: 12px; min-height: 0; color: inherit; }
+        .applied-column { width: 70px; text-align: center; }
+        .tick { color: #2e7d32; font-weight: bold; }
+        .muted { color: var(--mute); font-size: 13px; }
+        .pill { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+        .s-Applied { background: #eef1f4; color: #4a5560; }
+        .s-Viewed { background: #e7f0ff; color: #1d4ed8; }
+        .s-Acknowledged { background: #eef2ff; color: #4338ca; }
+        .s-Assessment { background: #fff4e0; color: #9a5b00; }
+        .s-Interview { background: #e3f6ea; color: #1b7a3d; }
+        .s-Offer { background: #1b7a3d; color: #fff; }
+        .s-Rejected { background: #fdecea; color: #b42318; }
+        td select { font: inherit; font-size: 13px; margin-top: 6px; padding: 4px; border: 1px solid var(--line); border-radius: 4px; background: #fff; }
+        .email { margin-top: 4px; max-width: 320px; }
     </style>
 </head>
 <body>
     <div class="container">
-        <h1>Applied Jobs History</h1>
+        <header>
+            <h1>Applied Jobs History</h1>
+            <div class="sync">
+                <small id="syncInfo">Checking email sync…</small>
+                <button id="syncBtn" type="button">Sync email</button>
+            </div>
+        </header>
+        <div class="chips" id="chips"></div>
+        <input type="search" id="search" placeholder="Search title or company" aria-label="Search title or company">
+        <div class="scroll">
         <table id="jobsTable">
             <thead>
                 <tr>
                     <th class="sl-column">Sl No</th>
                     <th>Job Title</th>
-                    <th>Company</th>  
+                    <th>Company</th>
+                    <th>Status (from email)</th>
                     <th>HR Contact</th>
                     <th>
                         External Link
-                        <button class="sort-button" onclick="sortByExternalLink()">↕️</button>
-                    </th> 
+                        <button class="sort-button" onclick="sortByExternalLink()" aria-label="Sort by external link">↕️</button>
+                    </th>
                     <th class="applied-column">Applied</th>
                 </tr>
             </thead>
             <tbody id="jobsBody"></tbody>
         </table>
+        </div>
     </div>
 
     <script>
+        const STATUSES = ['Applied', 'Viewed', 'Acknowledged', 'Assessment', 'Interview', 'Offer', 'Rejected'];
         let sortOrder = 'asc';
         let jobsData = [];
-        let appliedJobs = new Set();
+        let filterStatus = 'All';
 
-        // Replace the createTableRow function with this updated version
+        function el(tag, props = {}, text) {
+            const e = document.createElement(tag);
+            Object.assign(e, props);
+            if (text !== undefined) e.textContent = text;
+            return e;
+        }
+
+        function statusCell(job) {
+            const cell = el('td');
+            cell.appendChild(el('span', { className: 'pill s-' + job.Status }, job.Status));
+            const last = (job.Events || []).slice(-1)[0];
+            if (last) {
+                const d = (last.date || '').slice(0, 10);
+                const info = el('div', { className: 'muted email', title: last.from || '' }, `${d} · ${last.subject}`);
+                cell.appendChild(info);
+            }
+            const sel = el('select', { title: 'Correct the status by hand' });
+            sel.setAttribute('aria-label', `Set status for ${job.Title} at ${job.Company}`);
+            sel.appendChild(el('option', { value: '' }, 'Change…'));
+            STATUSES.forEach(s => sel.appendChild(el('option', { value: s }, s)));
+            sel.addEventListener('change', async () => {
+                if (!sel.value) return;
+                const r = await fetch(`/applied-jobs/${job.Job_ID}/status`, {
+                    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: sel.value })
+                });
+                if (r.ok) {
+                    const j = await r.json();
+                    job.Status = j.status; job.Events = j.events.slice(-5);
+                    render();
+                }
+            });
+            cell.appendChild(el('div')).appendChild(sel);
+            return cell;
+        }
+
         function createTableRow(job, index) {
             const row = document.createElement('tr');
-            
-            // Serial Number
-            const slCell = document.createElement('td');
-            slCell.textContent = index + 1;
-            slCell.className = 'sl-column';
-            row.appendChild(slCell);
-            
-            // Job Title with link
-            const titleCell = document.createElement('td');
-            const titleLink = document.createElement('a');
-            titleLink.href = job.Job_Link;
-            titleLink.textContent = job.Title;
-            titleLink.target = '_blank';
-            titleCell.appendChild(titleLink);
+            row.appendChild(el('td', { className: 'sl-column' }, index + 1));
+
+            const titleCell = el('td');
+            titleCell.appendChild(el('a', { href: job.Job_Link, target: '_blank' }, job.Title));
+            const d = (job.Date_Applied || '').slice(0, 10);
+            if (d && d !== 'Pending') titleCell.appendChild(el('div', { className: 'muted' }, 'Applied ' + d));
             row.appendChild(titleCell);
-            
-            // Company
-            const companyCell = document.createElement('td');
-            companyCell.textContent = job.Company;
-            row.appendChild(companyCell);
-            
-            // HR Name with link
-            const hrCell = document.createElement('td');
+
+            row.appendChild(el('td', {}, job.Company));
+            row.appendChild(statusCell(job));
+
+            const hrCell = el('td');
             if (job.HR_Name && job.HR_Name !== 'Unknown') {
-                const hrLink = document.createElement('a');
-                hrLink.href = job.HR_Link;
-                hrLink.textContent = job.HR_Name;
-                hrLink.target = '_blank';
-                hrCell.appendChild(hrLink);
+                hrCell.appendChild(el('a', { href: job.HR_Link, target: '_blank' }, job.HR_Name));
             } else {
                 hrCell.textContent = 'N/A';
             }
             row.appendChild(hrCell);
-            
-            // External Job Link
-            const extCell = document.createElement('td');
-            const appliedCell = document.createElement('td');
-            appliedCell.className = 'applied-column';
 
+            const extCell = el('td');
+            const appliedCell = el('td', { className: 'applied-column' });
+            const tick = () => { appliedCell.innerHTML = '<span class="tick">✓</span>'; };
             if (job.External_Job_link === 'Easy Applied') {
                 extCell.textContent = 'Easy Applied';
-                appliedCell.innerHTML = '<span class="tick">✓</span>';
+                tick();
             } else if (job.External_Job_link) {
-                const extLink = document.createElement('a');
-                extLink.href = job.External_Job_link;
-                extLink.textContent = 'External Link';
-                extLink.target = '_blank';
-                
-                // Add click handler for external link
+                const extLink = el('a', { href: job.External_Job_link, target: '_blank' }, 'External Link');
                 extLink.addEventListener('click', async () => {
                     try {
-                        const response = await fetch(`/applied-jobs/${job.Job_ID}`, {
-                            method: 'PUT',
-                            headers: {
-                                'Content-Type': 'application/json'
-                            }
-                        });
-                        
-                        if (response.ok) {
-                            appliedCell.innerHTML = '<span class="tick">✓</span>';
-                            job.Date_Applied = new Date().toISOString();
-                        }
-                    } catch (error) {
-                        console.error('Error updating applied date:', error);
-                    }
+                        const response = await fetch(`/applied-jobs/${job.Job_ID}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' } });
+                        if (response.ok) { tick(); job.Date_Applied = new Date().toISOString(); }
+                    } catch (error) { console.error('Error updating applied date:', error); }
                 });
-                
                 extCell.appendChild(extLink);
-                // Show tick if already applied
-                if (job.Date_Applied !== 'Pending') {
-                    appliedCell.innerHTML = '<span class="tick">✓</span>';
-                }
+                if (job.Date_Applied !== 'Pending') tick();
             } else {
                 extCell.textContent = 'N/A';
             }
             row.appendChild(extCell);
             row.appendChild(appliedCell);
-            
             return row;
+        }
+
+        function renderChips() {
+            const counts = { All: jobsData.length };
+            STATUSES.forEach(s => counts[s] = 0);
+            jobsData.forEach(j => counts[j.Status] = (counts[j.Status] || 0) + 1);
+            const box = document.getElementById('chips');
+            box.innerHTML = '';
+            ['All', ...STATUSES].forEach(s => {
+                if (s !== 'All' && s !== 'Applied' && !counts[s]) return;
+                const b = el('button', { type: 'button', className: 'chip' }, s);
+                b.appendChild(el('b', {}, counts[s]));
+                b.setAttribute('aria-pressed', String(filterStatus === s));
+                b.addEventListener('click', () => { filterStatus = s; render(); });
+                box.appendChild(b);
+            });
+        }
+
+        function render() {
+            renderChips();
+            const q = document.getElementById('search').value.trim().toLowerCase();
+            const tbody = document.getElementById('jobsBody');
+            tbody.innerHTML = '';
+            jobsData
+                .filter(j => filterStatus === 'All' || j.Status === filterStatus)
+                .filter(j => !q || (j.Title + ' ' + j.Company).toLowerCase().includes(q))
+                .forEach((job, index) => tbody.appendChild(createTableRow(job, index)));
         }
 
         function sortByExternalLink() {
             sortOrder = sortOrder === 'asc' ? 'desc' : 'asc';
-            
             jobsData.sort((a, b) => {
-                const valueA = a.External_Job_link || '';
-                const valueB = b.External_Job_link || '';
-                
-                if (sortOrder === 'asc') {
-                    return valueA.localeCompare(valueB);
-                } else {
-                    return valueB.localeCompare(valueA);
-                }
+                const valueA = a.External_Job_link || '', valueB = b.External_Job_link || '';
+                return sortOrder === 'asc' ? valueA.localeCompare(valueB) : valueB.localeCompare(valueA);
             });
-            
-            const tbody = document.getElementById('jobsBody');
-            tbody.innerHTML = '';
-            jobsData.forEach((job, index) => {
-                tbody.appendChild(createTableRow(job, index));
-            });
+            render();
         }
 
-        fetch('http://localhost:5000/applied-jobs')
-            .then(response => response.json())
-            .then(jobs => {
-                jobsData = jobs;
-                const tbody = document.getElementById('jobsBody');
-                jobs.forEach((job, index) => {
-                    tbody.appendChild(createTableRow(job, index));
-                });
-            })
-            .catch(error => console.error('Error:', error));
+        function loadJobs() {
+            return fetch('/applied-jobs')
+                .then(response => response.json())
+                .then(jobs => {
+                    // newest applications first
+                    jobsData = jobs.sort((a, b) => (b.Date_Applied || '').localeCompare(a.Date_Applied || ''));
+                    render();
+                })
+                .catch(error => console.error('Error:', error));
+        }
+
+        async function loadSyncInfo() {
+            const info = document.getElementById('syncInfo');
+            try {
+                const s = await (await fetch('/sync-email')).json();
+                info.className = s.last_error ? 'err' : '';
+                if (s.last_error) info.textContent = 'Email sync: ' + s.last_error;
+                else if (s.last_sync) {
+                    const r = s.last_result || {};
+                    info.textContent = `Last email sync ${s.last_sync.replace('T', ' ').slice(0, 16)}: ${r.checked ?? 0} emails checked, ${r.matched ?? 0} matched, ${r.changed ?? 0} status changes.`;
+                } else info.textContent = 'Email not synced yet.';
+                document.getElementById('syncBtn').disabled = !!s.running;
+            } catch (e) { info.textContent = ''; }
+        }
+
+        document.getElementById('syncBtn').addEventListener('click', async () => {
+            const btn = document.getElementById('syncBtn'), info = document.getElementById('syncInfo');
+            btn.disabled = true; btn.textContent = 'Syncing…';
+            info.className = ''; info.textContent = 'Reading your inbox. The first sync can take a minute.';
+            try {
+                const r = await (await fetch('/sync-email', { method: 'POST' })).json();
+                if (r.error) { info.className = 'err'; info.textContent = 'Email sync: ' + r.error; }
+                else { await loadJobs(); await loadSyncInfo(); }
+            } catch (e) {
+                info.className = 'err'; info.textContent = 'Email sync failed: ' + e;
+            }
+            btn.disabled = false; btn.textContent = 'Sync email';
+        });
+        document.getElementById('search').addEventListener('input', render);
+
+        loadJobs();
+        loadSyncInfo();
+        setInterval(loadSyncInfo, 60000);
     </script>
 </body>
 </html>

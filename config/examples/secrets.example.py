@@ -105,4 +105,11 @@ Your support, whether through donations big or small or simply spreading the wor
 Gratefully yours 🙏🏻,
 Sai Vignesh Golla
 '''
+
+# Email reply tracking (python sync_email.py, or the "Sync email" button in the UI: python app.py)
+# For Gmail use an App Password: Google Account > Security > 2-Step Verification > App passwords.
+email_address = "you@example.com"         # the inbox employers reply to
+email_app_password = ""          # 16-character app password, NOT your normal password
+imap_server = "imap.gmail.com"   # Outlook: "outlook.office365.com", Yahoo: "imap.mail.yahoo.com"
+
 ############################################################################################################
