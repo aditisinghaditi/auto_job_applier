@@ -21,7 +21,10 @@ p.add_argument("--days", type=int)
 p.add_argument("--dry-run", action="store_true")
 p.add_argument("--no-ai", action="store_true")
 a = p.parse_args()
-r = sync(days=a.days, use_ai=False if a.no_ai else None, dry_run=a.dry_run)
+try:
+    r = sync(days=a.days, use_ai=False if a.no_ai else None, dry_run=a.dry_run)
+except RuntimeError as e:
+    raise SystemExit(str(e))
 if "error" in r:
     raise SystemExit(r["error"])
 print(f"\nChecked {r['checked']} emails, matched {r['matched']} to applications, {r['changed']} status changes"

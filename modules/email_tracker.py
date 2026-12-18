@@ -273,9 +273,19 @@ def fetch_messages(since: datetime, log=print, max_messages: int = 1500) -> list
     server = getattr(secrets, "imap_server", "imap.gmail.com")
     if not addr or not pwd:
         raise RuntimeError("Set email_address and email_app_password in config/secrets.py first.")
+    pwd = pwd.replace(" ", "")  # Google shows app passwords as "abcd efgh ijkl mnop"
     M = imaplib.IMAP4_SSL(server)
     try:
-        M.login(addr, pwd)
+        try:
+            M.login(addr, pwd)
+        except imaplib.IMAP4.error as e:
+            msg = e.args[0].decode(errors="replace") if e.args and isinstance(e.args[0], bytes) else str(e)
+            hint = ""
+            if "gmail" in server and ("Application-specific" in msg or "AUTHENTICATIONFAILED" in msg or len(pwd) != 16):
+                hint = (" Gmail needs a 16-letter App Password, not your normal password: "
+                        "turn on 2-Step Verification, then create one at https://myaccount.google.com/apppasswords "
+                        "and put it in email_app_password in config/secrets.py.")
+            raise RuntimeError(f"Email login failed: {msg}.{hint}") from None
         gmail = "gmail" in server
         box = '"[Gmail]/All Mail"' if gmail else "INBOX"
         if M.select(box, readonly=True)[0] != "OK":
@@ -283,7 +293,8 @@ def fetch_messages(since: datetime, log=print, max_messages: int = 1500) -> list
         days = max(1, (datetime.now() - since).days + 1)
         if gmail:
             query = f"newer_than:{days}d -in:sent -in:chats ({_SEARCH_TERMS})"
-            typ, data = M.search(None, "X-GM-RAW", f'"{query}"'.encode())
+            quoted = '"' + query.replace("\\", "\\\\").replace('"', '\\"') + '"'  # IMAP quoted string
+            typ, data = M.search(None, "X-GM-RAW", quoted.encode())
         else:
             typ, data = M.search(None, "SINCE", since.strftime("%d-%b-%Y"))
         ids = data[0].split()[-max_messages:] if typ == "OK" else []
